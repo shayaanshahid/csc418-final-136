@@ -1,0 +1,13 @@
+[Unit]
+Description=Prometheus node_exporter
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=node_exporter
+# Loopback only: Prometheus runs on the same machine, so 9100 is never exposed.
+ExecStart={{ node_exporter_home }}/node_exporter --web.listen-address=127.0.0.1:9100
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target
