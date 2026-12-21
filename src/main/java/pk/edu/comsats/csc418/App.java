@@ -25,6 +25,7 @@ public class App {
         server.createContext("/subtract", ex -> calc(ex, "subtract"));
         server.createContext("/multiply", ex -> calc(ex, "multiply"));
         server.createContext("/divide", ex -> calc(ex, "divide"));
+        server.createContext("/score", App::score);
         server.createContext("/metrics", App::metrics);
         server.start();
         System.out.println("ShopCalc running on port 8080");
@@ -46,6 +47,19 @@ public class App {
         } catch (RuntimeException e) {
             send(ex, path, 400, "Error: " + e.getMessage() + "\n");
         }
+    }
+
+    /** GET /score?x=5. A missing, non-numeric or overflowing x returns 400. */
+    private static void score(HttpExchange ex) throws IOException {
+        int result;
+        try {
+            Map<String, String> q = query(ex.getRequestURI().getRawQuery());
+            result = CALC.score(Integer.parseInt(q.get("x")));
+        } catch (NumberFormatException | ArithmeticException e) {
+            send(ex, "/score", 400, "Error: x must be an integer in range\n");
+            return;
+        }
+        send(ex, "/score", 200, result + "\n");
     }
 
     /** Prometheus text format: one counter per endpoint. */
