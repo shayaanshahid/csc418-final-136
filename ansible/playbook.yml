@@ -1,0 +1,125 @@
+---
+- name: Monitoring for ShopCalc
+  hosts: localhost
+  connection: local
+  become: true
+
+  vars:
+    # Personal values for N = 136
+    scrape_interval: 15s
+    cpu_threshold: 60
+    scrape_targets:
+      - job: node_exporter
+        target: "localhost:9100"
+      - job: shopcalc
+        target: "localhost:8136"
+
+    prometheus_version: "3.13.7"
+    prometheus_sha256: 69b8fa6c5edd912da5f5ad1d8a89520c325cd859a0838b30bf98621e593dac89
+    node_exporter_version: "1.13.1"
+    node_exporter_sha256: 5c00c5234f1ee45900b25539a5a0ab82146a098c15c16a4ec3bc855b597a6477
+
+    prometheus_home: "/opt/prometheus-{{ prometheus_version }}.linux-amd64"
+    node_exporter_home: "/opt/node_exporter-{{ node_exporter_version }}.linux-amd64"
+
+  tasks:
+    - name: Create service users
+      ansible.builtin.user:
+        name: "{{ item }}"
+        system: true
+        shell: /sbin/nologin
+        create_home: false
+      loop: [prometheus, node_exporter]
+
+    - name: Create Prometheus directories
+      ansible.builtin.file:
+        path: "{{ item.path }}"
+        state: directory
+        owner: "{{ item.owner }}"
+        mode: "0755"
+      loop:
+        - { path: /etc/prometheus, owner: root }
+        - { path: /var/lib/prometheus, owner: prometheus }
+
+    - name: Download release archives and verify checksums
+      ansible.builtin.get_url:
+        url: "{{ item.url }}"
+        dest: "/opt/{{ item.url | basename }}"
+        checksum: "sha256:{{ item.sha256 }}"
+        mode: "0644"
+      loop:
+        - url: "https://github.com/prometheus/prometheus/releases/download/v{{ prometheus_version }}/prometheus-{{ prometheus_version }}.linux-amd64.tar.gz"
+          sha256: "{{ prometheus_sha256 }}"
+        - url: "https://github.com/prometheus/node_exporter/releases/download/v{{ node_exporter_version }}/node_exporter-{{ node_exporter_version }}.linux-amd64.tar.gz"
+          sha256: "{{ node_exporter_sha256 }}"
+      loop_control:
+        label: "{{ item.url | basename }}"
+
+    - name: Unpack release archives
+      ansible.builtin.unarchive:
+        src: "{{ item.home }}.tar.gz"
+        dest: /opt
+        remote_src: true
+        owner: root
+        group: root
+        creates: "{{ item.home }}/{{ item.binary }}"
+      loop:
+        - { home: "{{ prometheus_home }}", binary: prometheus }
+        - { home: "{{ node_exporter_home }}", binary: node_exporter }
+
+    # Rules go first: prometheus.yml refers to this file, and promtool follows the reference.
+    - name: Install alert rules
+      ansible.builtin.template:
+        src: alerts.yml.j2
+        dest: /etc/prometheus/alerts.yml
+        mode: "0644"
+        validate: "{{ prometheus_home }}/promtool check rules %s"
+      notify: Restart prometheus
+
+    - name: Install Prometheus configuration
+      ansible.builtin.template:
+        src: prometheus.yml.j2
+        dest: /etc/prometheus/prometheus.yml
+        mode: "0644"
+        validate: "{{ prometheus_home }}/promtool check config %s"
+      notify: Restart prometheus
+
+    - name: Install node_exporter service
+      ansible.builtin.template:
+        src: node_exporter.service.j2
+        dest: /etc/systemd/system/node_exporter.service
+        mode: "0644"
+      notify: Restart node_exporter
+
+    - name: Install Prometheus service
+      ansible.builtin.template:
+        src: prometheus.service.j2
+        dest: /etc/systemd/system/prometheus.service
+        mode: "0644"
+      notify: Restart prometheus
+
+    # state: started does nothing to a running service, and repairs a stopped one (E3).
+    - name: Make sure node_exporter is running
+      ansible.builtin.systemd:
+        name: node_exporter
+        state: started
+        enabled: true
+
+    - name: Make sure Prometheus is running
+      ansible.builtin.systemd:
+        name: prometheus
+        state: started
+        enabled: true
+
+  handlers:
+    - name: Restart node_exporter
+      ansible.builtin.systemd:
+        name: node_exporter
+        state: restarted
+        daemon_reload: true
+
+    - name: Restart prometheus
+      ansible.builtin.systemd:
+        name: prometheus
+        state: restarted
+        daemon_reload: true
