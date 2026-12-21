@@ -1,0 +1,6 @@
+target/*
+!target/shopcalc.jar
+.git
+.github
+ansible
+src
