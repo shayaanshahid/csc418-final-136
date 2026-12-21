@@ -1,0 +1,46 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: maven
+      - name: Run unit tests
+        run: mvn -B test
+      - name: Package the JAR
+        run: mvn -B package -DskipTests
+      - uses: actions/upload-artifact@v7
+        with:
+          name: shopcalc-jar
+          path: target/shopcalc.jar
+          if-no-files-found: error
+
+  image:
+    needs: test # skipped automatically when the test job fails
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: shopcalc-jar
+          path: target
+      - uses: docker/setup-buildx-action@v4
+      - name: Build for amd64 and arm64
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: false # nothing is pushed, so no registry credentials are needed
+          tags: shopcalc-136:${{ github.run_number }}
